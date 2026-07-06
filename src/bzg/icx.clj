@@ -39,6 +39,18 @@
 (def ^:private date-fmt (DateTimeFormatter/ofPattern "yyyyMMdd"))
 (def ^:private gen-fmt  (DateTimeFormatter/ofPattern "yyyy-MM-dd 'at' HH:mm"))
 
+;; Absolute instant for a display-zone LocalDateTime, as ISO-8601 with offset
+;; (e.g. "2026-07-06T13:30:00+02:00"). Embedded in the HTML so the browser can
+;; re-project each slot into any time zone with Intl.DateTimeFormat.
+(defn- iso-instant [^LocalDateTime t]
+  (.format (.atZone t display-zone) DateTimeFormatter/ISO_OFFSET_DATE_TIME))
+
+;; Human label for the display zone, e.g. "Europe/Paris (UTC+02:00)". The offset
+;; is taken at the reference date so the label stays reproducible (tests).
+(defn- zone-label [^LocalDate ref-date]
+  (let [off (-> ref-date (.atTime 12 0) (.atZone display-zone) .getOffset .getId)]
+    (format "%s (%s)" (.getId display-zone) (if (= off "Z") "UTC" (str "UTC" off)))))
+
 (defn- month-day-year [^LocalDate d]
   (format "%s %02d, %d" (nth months (dec (.getValue (.getMonth d))))
           (.getDayOfMonth d) (.getYear d)))
@@ -236,7 +248,8 @@
                                       (conj ls (str "\n  " (weekday-month-day date)))
                                       day-evs))
                             lines days)))
-                [rule (center title 70) rule ""]
+                [rule (center title 70)
+                 (center (str "All times in " (zone-label (today))) 70) rule ""]
                 (map-indexed vector (group-by-week events)))
           footer ["" rule (str "Generated on " (.format (LocalDateTime/now) gen-fmt)) ""]]
       (str/join "\n" (concat body footer)))))
@@ -307,6 +320,12 @@
         text-align: center; padding: 20px; color: #999;
         font-size: 12px; border-top: 1px solid #e0e0e0;
     }
+    .tz-control { margin-top: 14px; font-size: 13px; }
+    .tz-control select {
+        padding: 4px 8px; border-radius: 6px; border: none;
+        font-size: 13px; max-width: 100%;
+    }
+    #tz-note { opacity: 0.9; font-size: 13px; margin-top: 6px; }
     @media (max-width: 600px) { header h1 { font-size: 24px; } }
 ")
 
@@ -319,17 +338,23 @@
                (mapcat
                 (fn [[monday days]]
                   (concat
+                   ;; data-day carries the first slot's instant so the browser can
+                   ;; re-derive the week/day label in the viewer's chosen zone.
                    [(str "            <div class=\"week-group\">\n"
-                         "                <div class=\"week-header\">Week of "
+                         "                <div class=\"week-header\" data-day=\""
+                         (esc (iso-instant (:start (first (second (first days)))))) "\">Week of "
                          (esc (month-day-year monday)) "</div>")]
                    (mapcat
                     (fn [[date day-evs]]
                       (concat
                        [(str "                <div class=\"event\">\n"
-                             "                    <div class=\"event-date\">"
+                             "                    <div class=\"event-date\" data-day=\""
+                             (esc (iso-instant (:start (first day-evs)))) "\">"
                              (esc (weekday-month-day date)) "</div>")]
                        (map (fn [ev]
-                              (str "                    <div class=\"event-time\">\n"
+                              (str "                    <div class=\"event-time\" data-start=\""
+                                   (esc (iso-instant (:start ev))) "\" data-end=\""
+                                   (esc (iso-instant (:end ev))) "\">\n"
                                    "                        <span class=\"time-range\">"
                                    (esc (time-range ev)) "</span>\n"
                                    "                        <span class=\"event-duration\">"
@@ -342,9 +367,59 @@
                 (group-by-week events))
                ["        </div>"]))))
 
+;; Progressive enhancement: the page is fully readable without JavaScript (times
+;; already rendered in the source zone). This script only *re-projects* the
+;; embedded instants into the viewer's chosen zone via the built-in Intl API —
+;; no external dependency. On load it defaults to the viewer's local zone, so a
+;; reader abroad immediately sees the slots in their own time.
+(def ^:private tz-script
+"    <script>
+    (function () {
+      var sel = document.getElementById('tz');
+      if (!sel || typeof Intl === 'undefined') return;
+      var source = sel.getAttribute('data-source');
+      var zones;
+      try { zones = Intl.supportedValuesOf('timeZone'); }
+      catch (e) { zones = ['UTC', 'Europe/London', 'Europe/Paris', 'America/New_York',
+                           'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+                           'Asia/Tokyo', 'Australia/Sydney']; }
+      if (zones.indexOf(source) === -1) zones.unshift(source);
+      var local;
+      try { local = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) {}
+      zones.forEach(function (z) {
+        var o = document.createElement('option');
+        o.value = z; o.textContent = z; sel.appendChild(o);
+      });
+      sel.value = (local && zones.indexOf(local) !== -1) ? local : source;
+      function render() {
+        var tz = sel.value;
+        var ft = new Intl.DateTimeFormat('en-GB', {timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false});
+        var fd = new Intl.DateTimeFormat('en-US', {timeZone: tz, weekday: 'long', month: 'long', day: '2-digit'});
+        var fw = new Intl.DateTimeFormat('en-US', {timeZone: tz, month: 'long', day: '2-digit', year: 'numeric'});
+        document.querySelectorAll('.event-time[data-start]').forEach(function (el) {
+          var s = new Date(el.getAttribute('data-start')), e = new Date(el.getAttribute('data-end'));
+          el.querySelector('.time-range').textContent = ft.format(s) + ' - ' + ft.format(e);
+        });
+        document.querySelectorAll('.event-date[data-day]').forEach(function (el) {
+          el.textContent = fd.format(new Date(el.getAttribute('data-day')));
+        });
+        document.querySelectorAll('.week-header[data-day]').forEach(function (el) {
+          el.textContent = 'Week of ' + fw.format(new Date(el.getAttribute('data-day')));
+        });
+        var note = document.getElementById('tz-note');
+        if (note) note.textContent = 'Times shown in ' + tz +
+          (tz === source ? '' : ' (calendar source: ' + source + ')');
+      }
+      sel.addEventListener('change', render);
+      render();
+    })();
+    </script>
+")
+
 (defn render-html [events title]
   (let [ical  (env "ICX_ICAL_URL" "https://bzg.fr/agenda.ics")
         visio (env "ICX_VISIO_URL" "https://rendez-vous.renater.fr/swh-partnerships")
+        zone  (.getId display-zone)
         gen   (.format (LocalDateTime/now) gen-fmt)]
     (str "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n"
          "    <meta charset=\"UTF-8\">\n"
@@ -357,10 +432,17 @@
          "            <h1>" (esc title) "</h1>\n"
          "            <p><strong><a href=\"" (esc ical) "\">iCal file</a> - "
          "<a href=\"" (esc visio) "\">Visio link</a></strong></p>\n"
+         "            <p id=\"tz-note\">Times shown in " (esc zone) "</p>\n"
+         "            <div class=\"tz-control\">\n"
+         "                <label for=\"tz\">Time zone: </label>\n"
+         "                <select id=\"tz\" data-source=\"" (esc zone) "\"></select>\n"
+         "            </div>\n"
          "        </header>\n"
          (events-html events) "\n"
          "        <footer>\n            Generated on " gen "\n        </footer>\n"
-         "    </div>\n</body>\n</html>\n")))
+         "    </div>\n"
+         tz-script
+         "</body>\n</html>\n")))
 
 ;; ---------------------------------------------------------------------------
 ;; CLI

@@ -15,6 +15,14 @@ as HTML or plain text, grouped by week then by day.
 The input is an ICS file (=-= reads stdin); only =VEVENT= blocks are used,
 each treated as busy time. The output is the complementary free slots.
 
+All times are computed in the display zone (=TZ=, defaulting to the system
+zone). The text output states it explicitly (=All times in …=). The HTML
+output embeds each slot's absolute instant and adds a time-zone picker:
+with JavaScript enabled it re-projects the slots into the reader's local
+zone on load (and into any zone they pick), using the browser's built-in
+=Intl= API — no external dependency. Without JavaScript the page still reads
+correctly in the source zone, which is labelled in the header.
+
 Options:
 
 : icx -f html busy.ics                   # render as HTML (default)
