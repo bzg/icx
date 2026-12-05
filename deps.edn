@@ -1,1 +1,2 @@
-{:deps {}}
+{:paths ["src"]
+ :deps  {dk.simongray/ical-clj {:mvn/version "0.2.0"}}}

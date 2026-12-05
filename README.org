@@ -15,6 +15,11 @@ as HTML or plain text, grouped by week then by day.
 The input is an ICS file (=-= reads stdin); only =VEVENT= blocks are used,
 each treated as busy time. The output is the complementary free slots.
 
+Recurring events (=RRULE=, =RDATE=, =EXDATE=, =RECURRENCE-ID=) are expanded
+from today up to the last end written in the file, and at least
+=ICX_HORIZON_DAYS= ahead. A time with a =TZID= or in UTC is converted to
+the display zone; a floating time and an all-day event are read in it.
+
 All times are computed in the display zone (=TZ=, defaulting to the system
 zone). The text output states it explicitly (=All times in …=). The HTML
 output embeds each slot's absolute instant and adds a time-zone picker:
@@ -36,18 +41,19 @@ i.e. stdin/stdout).
 Tuning is done through environment variables (=ICX_= prefix, except the
 standard =TZ=):
 
-| Variable             | Default                   | Meaning                                        |
-|----------------------+---------------------------+------------------------------------------------|
-| =TZ=                   | system zone               | display zone (UTC =Z= is converted)              |
-| =ICX_WORK_START=       | =13:30=                     | start of the working day                       |
-| =ICX_WORK_END=         | =17:00=                     | end of the working day                         |
-| =ICX_LEAD_DAYS=        | =3=                         | working days of lead time                      |
-| =ICX_BUFFER_MINUTES=   | =10=                        | buffer around busy intervals                   |
-| =ICX_MIN_SLOT_MINUTES= | =44=                        | minimum length of a free slot                  |
-| =ICX_TITLE=            | =Available Time Slots=      | page title                                     |
-| =ICX_ICAL_URL=         | =https://bzg.fr/agenda.ics= | iCal link in the HTML header                   |
-| =ICX_VISIO_URL=        | (Renater rendez-vous)     | video-call link in the header                  |
-| =ICX_TODAY=            | today                     | ISO reference date for the window (=yyyy-MM-dd=) |
+| Variable             | Default                   | Meaning                                         |
+|----------------------+---------------------------+-------------------------------------------------|
+| =TZ=                   | system zone               | display zone (UTC and =TZID= times are converted) |
+| =ICX_WORK_START=       | =13:30=                     | start of the working day                        |
+| =ICX_WORK_END=         | =17:00=                     | end of the working day                          |
+| =ICX_LEAD_DAYS=        | =3=                         | working days of lead time                       |
+| =ICX_BUFFER_MINUTES=   | =10=                        | buffer around busy intervals                    |
+| =ICX_MIN_SLOT_MINUTES= | =44=                        | minimum length of a free slot                   |
+| =ICX_HORIZON_DAYS=     | =60=                        | days ahead that recurring events are expanded   |
+| =ICX_TITLE=            | =Available Time Slots=      | page title                                      |
+| =ICX_ICAL_URL=         | =https://bzg.fr/agenda.ics= | iCal link in the HTML header                    |
+| =ICX_VISIO_URL=        | (Renater rendez-vous)     | video-call link in the header                   |
+| =ICX_TODAY=            | today                     | ISO reference date for the window (=yyyy-MM-dd=)  |
 
 * Install
 
@@ -57,8 +63,8 @@ Assuming [[https://github.com/babashka/bbin][bbin]] is installed:
 
 * Requirements
 
-=icx= is a [[https://clojure.org][Clojure]] [[https://babashka.org][Babashka]] script. It has no external dependency beyond
-Babashka itself.
+=icx= is a [[https://clojure.org][Clojure]] [[https://babashka.org][Babashka]] script. It reads ICS with [[https://github.com/simongray/ical-clj][ical-clj]], which
+Babashka downloads on the first run: this needs Java once.
 
 : brew install babashka/brew/bbin
 

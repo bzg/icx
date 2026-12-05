@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Available Time Slots</title>
+    <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+                     'Helvetica Neue', Arial, sans-serif;
+        line-height: 1.6; color: #333; background: #f5f5f5; padding: 20px;
+    }
+    .container {
+        max-width: 900px; margin: 0 auto; background: white;
+        border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        overflow: hidden;
+    }
+    header {
+        background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+        color: white; padding: 30px; text-align: center;
+    }
+    header h1 { font-size: 28px; font-weight: 600; margin-bottom: 8px; }
+    header p  { opacity: 0.9; font-size: 14px; }
+    header a  { color: white; }
+    .events   { padding: 20px; }
+    .week-group  { margin-bottom: 30px; }
+    .week-header {
+        font-size: 14px; font-weight: 600; color: #666;
+        text-transform: uppercase; letter-spacing: 0.5px;
+        margin-bottom: 12px; padding-bottom: 8px;
+        border-bottom: 2px solid #e0e0e0;
+    }
+    .event {
+        background: white; border-left: 4px solid #667eea; padding: 16px;
+        margin-bottom: 12px; border-radius: 6px; transition: all 0.2s;
+        border: 1px solid #e0e0e0;
+    }
+    .event:hover {
+        border-left-color: #764ba2;
+        box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        transform: translateX(4px);
+    }
+    .event-date {
+        font-weight: 600; color: #333; font-size: 16px;
+        margin-bottom: 12px; padding-bottom: 8px;
+        border-bottom: 1px solid #f0f0f0;
+    }
+    .event-time {
+        color: #666; font-size: 14px; padding: 8px 0;
+        display: flex; align-items: center; justify-content: space-between;
+    }
+    .event-time:not(:last-child) { border-bottom: 1px dashed #e8e8e8; }
+    .time-range { flex: 1; }
+    .event-duration {
+        display: inline-block; background: #e8eaf6; color: #667eea;
+        padding: 2px 8px; border-radius: 4px; font-size: 12px;
+        font-weight: 600; margin-left: 8px;
+    }
+    .no-events {
+        text-align: center; padding: 60px 20px; color: #999;
+    }
+    footer {
+        text-align: center; padding: 20px; color: #999;
+        font-size: 12px; border-top: 1px solid #e0e0e0;
+    }
+    .tz-control { margin-top: 14px; font-size: 13px; }
+    .tz-control select {
+        padding: 4px 8px; border-radius: 6px; border: none;
+        font-size: 13px; max-width: 100%;
+    }
+    #tz-note { opacity: 0.9; font-size: 13px; margin-top: 6px; }
+    @media (max-width: 600px) { header h1 { font-size: 24px; } }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>Available Time Slots</h1>
+            <p><strong><a href="https://example.org/agenda.ics">iCal file</a> - <a href="https://example.org/visio">Visio link</a></strong></p>
+            <p id="tz-note">Times shown in Europe/Paris</p>
+            <div class="tz-control">
+                <label for="tz">Time zone: </label>
+                <select id="tz" data-source="Europe/Paris"></select>
+            </div>
+        </header>
+        <div class="events">
+            <div class="week-group">
+                <div class="week-header" data-day="2026-07-02T13:30:00+02:00">Week of June 29, 2026</div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-02T13:30:00+02:00">Thursday, July 02</div>
+                    <div class="event-time" data-start="2026-07-02T13:30:00+02:00" data-end="2026-07-02T14:50:00+02:00">
+                        <span class="time-range">13:30 - 14:50</span>
+                        <span class="event-duration">1h20m</span>
+                    </div>
+                    <div class="event-time" data-start="2026-07-02T16:10:00+02:00" data-end="2026-07-02T17:00:00+02:00">
+                        <span class="time-range">16:10 - 17:00</span>
+                        <span class="event-duration">50min</span>
+                    </div>
+                </div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-03T13:30:00+02:00">Friday, July 03</div>
+                    <div class="event-time" data-start="2026-07-03T13:30:00+02:00" data-end="2026-07-03T17:00:00+02:00">
+                        <span class="time-range">13:30 - 17:00</span>
+                        <span class="event-duration">3h30m</span>
+                    </div>
+                </div>
+            </div>
+            <div class="week-group">
+                <div class="week-header" data-day="2026-07-06T13:30:00+02:00">Week of July 06, 2026</div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-06T13:30:00+02:00">Monday, July 06</div>
+                    <div class="event-time" data-start="2026-07-06T13:30:00+02:00" data-end="2026-07-06T17:00:00+02:00">
+                        <span class="time-range">13:30 - 17:00</span>
+                        <span class="event-duration">3h30m</span>
+                    </div>
+                </div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-07T13:30:00+02:00">Tuesday, July 07</div>
+                    <div class="event-time" data-start="2026-07-07T13:30:00+02:00" data-end="2026-07-07T15:50:00+02:00">
+                        <span class="time-range">13:30 - 15:50</span>
+                        <span class="event-duration">2h20m</span>
+                    </div>
+                </div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-08T13:30:00+02:00">Wednesday, July 08</div>
+                    <div class="event-time" data-start="2026-07-08T13:30:00+02:00" data-end="2026-07-08T17:00:00+02:00">
+                        <span class="time-range">13:30 - 17:00</span>
+                        <span class="event-duration">3h30m</span>
+                    </div>
+                </div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-09T13:30:00+02:00">Thursday, July 09</div>
+                    <div class="event-time" data-start="2026-07-09T13:30:00+02:00" data-end="2026-07-09T17:00:00+02:00">
+                        <span class="time-range">13:30 - 17:00</span>
+                        <span class="event-duration">3h30m</span>
+                    </div>
+                </div>
+            </div>
+            <div class="week-group">
+                <div class="week-header" data-day="2026-07-13T13:30:00+02:00">Week of July 13, 2026</div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-13T13:30:00+02:00">Monday, July 13</div>
+                    <div class="event-time" data-start="2026-07-13T13:30:00+02:00" data-end="2026-07-13T14:50:00+02:00">
+                        <span class="time-range">13:30 - 14:50</span>
+                        <span class="event-duration">1h20m</span>
+                    </div>
+                    <div class="event-time" data-start="2026-07-13T16:10:00+02:00" data-end="2026-07-13T17:00:00+02:00">
+                        <span class="time-range">16:10 - 17:00</span>
+                        <span class="event-duration">50min</span>
+                    </div>
+                </div>
+                <div class="event">
+                    <div class="event-date" data-day="2026-07-14T14:40:00+02:00">Tuesday, July 14</div>
+                    <div class="event-time" data-start="2026-07-14T14:40:00+02:00" data-end="2026-07-14T17:00:00+02:00">
+                        <span class="time-range">14:40 - 17:00</span>
+                        <span class="event-duration">2h20m</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <footer>
+            Generated on 2026-12-05 at 07:40
+        </footer>
+    </div>
+    <script>
+    (function () {
+      var sel = document.getElementById('tz');
+      if (!sel || typeof Intl === 'undefined') return;
+      var source = sel.getAttribute('data-source');
+      var zones;
+      try { zones = Intl.supportedValuesOf('timeZone'); }
+      catch (e) { zones = ['UTC', 'Europe/London', 'Europe/Paris', 'America/New_York',
+                           'America/Chicago', 'America/Denver', 'America/Los_Angeles',
+                           'Asia/Tokyo', 'Australia/Sydney']; }
+      if (zones.indexOf(source) === -1) zones.unshift(source);
+      var local;
+      try { local = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) {}
+      zones.forEach(function (z) {
+        var o = document.createElement('option');
+        o.value = z; o.textContent = z; sel.appendChild(o);
+      });
+      sel.value = (local && zones.indexOf(local) !== -1) ? local : source;
+      function render() {
+        var tz = sel.value;
+        var ft = new Intl.DateTimeFormat('en-GB', {timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false});
+        var fd = new Intl.DateTimeFormat('en-US', {timeZone: tz, weekday: 'long', month: 'long', day: '2-digit'});
+        var fw = new Intl.DateTimeFormat('en-US', {timeZone: tz, month: 'long', day: '2-digit', year: 'numeric'});
+        document.querySelectorAll('.event-time[data-start]').forEach(function (el) {
+          var s = new Date(el.getAttribute('data-start')), e = new Date(el.getAttribute('data-end'));
+          el.querySelector('.time-range').textContent = ft.format(s) + ' - ' + ft.format(e);
+        });
+        document.querySelectorAll('.event-date[data-day]').forEach(function (el) {
+          el.textContent = fd.format(new Date(el.getAttribute('data-day')));
+        });
+        document.querySelectorAll('.week-header[data-day]').forEach(function (el) {
+          el.textContent = 'Week of ' + fw.format(new Date(el.getAttribute('data-day')));
+        });
+        var note = document.getElementById('tz-note');
+        if (note) note.textContent = 'Times shown in ' + tz +
+          (tz === source ? '' : ' (calendar source: ' + source + ')');
+      }
+      sel.addEventListener('change', render);
+      render();
+    })();
+    </script>
+</body>
+</html>

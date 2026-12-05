@@ -4,7 +4,9 @@
             [babashka.fs :as fs]))
 
 (def script "src/bzg/icx.clj")
-(def test-ics "test/bzg/test.ics")
+;; test: what the first parser read.  recurring: what reading with
+;; ical-clj added (RRULE, EXDATE, RECURRENCE-ID, TZID, DURATION).
+(def inputs ["test" "recurring"])
 (def expected-dir "test/bzg/expected")
 
 (def formats
@@ -20,15 +22,18 @@
    "ICX_LEAD_DAYS"        "3"
    "ICX_BUFFER_MINUTES"   "10"
    "ICX_MIN_SLOT_MINUTES" "44"
+   ;; ends the weekly event of recurring.ics, which has no end of its own
+   "ICX_HORIZON_DAYS"     "16"
    "ICX_TITLE"            "Available Time Slots"
    "ICX_ICAL_URL"         "https://example.org/agenda.ics"
    "ICX_VISIO_URL"        "https://example.org/visio"})
 
-(defn- expected-file [ext] (str expected-dir "/test." ext))
+(defn- input-file [input] (str "test/bzg/" input ".ics"))
+(defn- expected-file [input ext] (str expected-dir "/" input "." ext))
 
-(defn- run-icx [fmt]
+(defn- run-icx [input fmt]
   (:out (shell {:out :string :err :string :extra-env pinned-env}
-               "bb" script test-ics "-f" fmt)))
+               "bb" script (input-file input) "-f" fmt)))
 
 (defn- normalize [text]
   ;; The "Generated on ..." footer depends on the generation time.
@@ -38,26 +43,27 @@
 
 (defn generate []
   (fs/create-dirs expected-dir)
-  (doseq [[fmt ext] formats]
-    (let [output (run-icx fmt)
-          path   (expected-file ext)]
+  (doseq [input inputs, [fmt ext] formats]
+    (let [output (run-icx input fmt)
+          path   (expected-file input ext)]
       (spit path output)
       (println (str "  wrote " path " (" (count (str/split-lines output)) " lines)"))))
   (println "Done. Review test/bzg/expected/ before committing."))
 
 (defn test-all []
   (let [results
-        (for [[fmt ext] formats]
-          (let [path (expected-file ext)]
+        (for [input inputs, [fmt ext] formats
+              :let [fmt-label (str input " " fmt)]]
+          (let [path (expected-file input ext)]
             (if-not (fs/exists? path)
-              (do (println (str "SKIP " fmt " — run: bb test:generate")) :skip)
-              (let [actual   (run-icx fmt)
+              (do (println (str "SKIP " fmt-label " — run: bb test:generate")) :skip)
+              (let [actual   (run-icx input fmt)
                     expected (slurp path)]
                 (if (= (normalize actual) (normalize expected))
-                  (do (println (str "  OK " fmt)) :pass)
+                  (do (println (str "  OK " fmt-label)) :pass)
                   (let [actual-path (str path ".actual")]
                     (spit actual-path actual)
-                    (println (str "FAIL " fmt " → diff " path " " actual-path))
+                    (println (str "FAIL " fmt-label " → diff " path " " actual-path))
                     :fail))))))]
     (let [{:keys [pass fail skip]} (merge {:pass 0 :fail 0 :skip 0} (frequencies results))]
       (println (str "\n" pass "/" (count results) " passed"

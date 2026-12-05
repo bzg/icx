@@ -4,8 +4,16 @@
 ;; SPDX-License-Identifier: EPL-2.0
 ;; License-Filename: LICENSES/EPL-2.0.txt
 
+;; Launched as a script from outside its project (bb /path/to/icx.clj),
+;; nothing reads bb.edn: fetch the dependency here.  Keep the version in
+;; step with bb.edn.
+(when-not (clojure.java.io/resource "dk/simongray/ical.cljc")
+  ((requiring-resolve 'babashka.deps/add-deps)
+   '{:deps {dk.simongray/ical-clj {:mvn/version "0.2.0"}}}))
+
 (ns bzg.icx
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [dk.simongray.ical :as ical])
   (:import [java.time LocalDate LocalDateTime LocalTime Duration DayOfWeek ZoneId]
            [java.time.format DateTimeFormatter]
            [java.time.temporal TemporalAdjusters]))
@@ -25,6 +33,8 @@
 (def ^:private lead-days  (parse-long (env "ICX_LEAD_DAYS" "3")))
 (def ^:private buffer-min (parse-long (env "ICX_BUFFER_MINUTES" "10")))
 (def ^:private min-slot   (parse-long (env "ICX_MIN_SLOT_MINUTES" "44")))
+;; Recurring events are expanded at least that many days ahead.
+(def ^:private horizon    (parse-long (env "ICX_HORIZON_DAYS" "60")))
 
 ;; ---------------------------------------------------------------------------
 ;; Hard-coded names (no locale data, unavailable in the bb native image)
@@ -35,8 +45,6 @@
 (def ^:private weekdays
   ["Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday" "Sunday"])
 
-(def ^:private dt-fmt   (DateTimeFormatter/ofPattern "yyyyMMdd'T'HHmmss"))
-(def ^:private date-fmt (DateTimeFormatter/ofPattern "yyyyMMdd"))
 (def ^:private gen-fmt  (DateTimeFormatter/ofPattern "yyyy-MM-dd 'at' HH:mm"))
 
 ;; Absolute instant for a display-zone LocalDateTime, as ISO-8601 with offset
@@ -71,61 +79,64 @@
       (pos? h)                (format "%dh" h)
       :else                   (format "%dmin" m))))
 
-;; ---------------------------------------------------------------------------
-;; ICS parsing (VEVENT only — VTIMEZONE is ignored)
-;; ---------------------------------------------------------------------------
-(defn- unfold
-  "Reassemble RFC 5545 folded lines (continuation = leading space/tab)."
-  [lines]
-  (reduce (fn [acc line]
-            (if (and (seq acc) (or (str/starts-with? line " ") (str/starts-with? line "\t")))
-              (conj (pop acc) (str (peek acc) (subs line 1)))
-              (conj acc line)))
-          [] lines))
+;; Reference date: ICX_TODAY (ISO yyyy-MM-dd) if set, otherwise today.
+;; This seam allows producing reproducible outputs (tests, "as of a given
+;; date" report).
+(defn- today []
+  (if-let [t (System/getenv "ICX_TODAY")]
+    (LocalDate/parse t)
+    (LocalDate/now display-zone)))
 
-(defn- parse-prop
-  "[NAME params value] from a 'NAME;params:value' line (NAME upper-cased)."
-  [line]
-  (when-let [idx (str/index-of line ":")]
-    [(-> (subs line 0 idx) (str/split #";") first str/upper-case)
-     (subs line 0 idx)
-     (subs line (inc idx))]))
+;; ---------------------------------------------------------------------------
+;; ICS reading (ical-clj): VEVENTs only, recurrences expanded
+;; ---------------------------------------------------------------------------
+(defn- calendars
+  "The calendars of an ICS text.  VEVENTs found outside any VCALENDAR
+  are gathered into one more."
+  [text]
+  (let [top  (ical/parse-all text)
+        bare (filterv #(= :vevent (:name %)) top)]
+    (cond-> (filterv #(= :vcalendar (:name %)) top)
+      (seq bare) (conj {:name :vcalendar :components bare}))))
 
-(defn- parse-ics-dt [params value]
-  (cond
-    ;; UTC (Z suffix) -> converted to the display time zone
-    (str/ends-with? value "Z")
-    (-> (LocalDateTime/parse (subs value 0 (dec (count value))) dt-fmt)
-        (.atZone (ZoneId/of "UTC"))
-        (.withZoneSameInstant display-zone)
-        (.toLocalDateTime))
-    ;; date only (all-day)
-    (or (str/includes? (str/upper-case params) "VALUE=DATE")
-        (not (str/includes? value "T")))
-    (.atStartOfDay (LocalDate/parse value date-fmt))
-    ;; floating local time or with TZID -> as-is
-    :else
-    (LocalDateTime/parse value dt-fmt)))
+;; A floating time and a date are read in the display zone; a UTC time
+;; and a time with a TZID are converted into it.
+(def ^:private ical-opts {:floating (.getId display-zone)})
+
+(defn- start-inst [cal event]
+  (some->> (ical/property event :dtstart) (#(ical/instant cal % ical-opts))))
+
+(defn- end-inst [cal event]
+  (some->> (ical/end cal event ical-opts) (#(ical/instant cal % ical-opts))))
+
+(defn- local [^java.util.Date inst]
+  (LocalDateTime/ofInstant (.toInstant inst) display-zone))
+
+(defn- start-of-day [^LocalDate d]
+  (java.util.Date/from (.toInstant (.atStartOfDay d display-zone))))
 
 (defn parse-events
-  "List of {:start :end :summary} for the VEVENTs in the ICS."
+  "List of {:start :end :summary} for the VEVENTs in the ICS, from today
+   on, in the display zone.  A recurring event gives one entry per
+   occurrence, up to the last end written in the file and at least
+   ICX_HORIZON_DAYS ahead.  An event that lasts no time is not busy."
   [text]
-  (loop [ls (unfold (str/split-lines text)), cur nil, acc []]
-    (if (empty? ls)
-      acc
-      (let [line (first ls), r (rest ls)]
-        (cond
-          (= line "BEGIN:VEVENT") (recur r {} acc)
-          (= line "END:VEVENT")   (recur r nil (if (and (:start cur) (:end cur)) (conj acc cur) acc))
-          (nil? cur)              (recur r cur acc)
-          :else
-          (let [[name params value] (parse-prop line)]
-            (recur r (case name
-                       "DTSTART" (assoc cur :start (parse-ics-dt params value))
-                       "DTEND"   (assoc cur :end   (parse-ics-dt params value))
-                       "SUMMARY" (assoc cur :summary value)
-                       cur)
-                   acc)))))))
+  (let [from (start-of-day (today))
+        far  (start-of-day (.plusDays (today) (inc horizon)))]
+    (vec
+     (for [cal   (calendars text)
+           :let  [ends (keep #(end-inst cal %) (ical/components cal :vevent))
+                  to   (reduce (fn [^java.util.Date a ^java.util.Date b] (if (.after b a) b a))
+                               far ends)
+                  ;; one second more: an event ending at `to` is in range
+                  to   (java.util.Date. (+ 1000 (.getTime ^java.util.Date to)))]
+           event (ical/components (ical/expand cal from to ical-opts) :vevent)
+           :let  [start (start-inst cal event)
+                  end   (end-inst cal event)]
+           :when (and start end (.before ^java.util.Date start end))]
+       {:start   (local start)
+        :end     (local end)
+        :summary (ical/value event :summary)}))))
 
 ;; ---------------------------------------------------------------------------
 ;; Computing free slots from busy time
@@ -182,14 +193,6 @@
                          (conj acc {:start cursor :end gap-end}) acc)]
                (recur (if (.isAfter ^LocalDateTime b-e cursor) b-e cursor) (rest bs) acc))))))
      blocks)))
-
-;; Reference date: ICX_TODAY (ISO yyyy-MM-dd) if set, otherwise today.
-;; This seam allows producing reproducible outputs (tests, "as of a given
-;; date" report).
-(defn- today []
-  (if-let [t (System/getenv "ICX_TODAY")]
-    (LocalDate/parse t)
-    (LocalDate/now display-zone)))
 
 (defn available
   "Free slots {:start :end} derived from the busy events of the ICS. The
