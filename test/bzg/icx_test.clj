@@ -6,7 +6,8 @@
 (def script "src/bzg/icx.clj")
 ;; test: what the first parser read.  recurring: what reading with
 ;; ical-clj added (RRULE, EXDATE, RECURRENCE-ID, TZID, DURATION).
-(def inputs ["test" "recurring"])
+;; availability: a VAVAILABILITY that replaces the working hours.
+(def inputs ["test" "recurring" "availability"])
 (def expected-dir "test/bzg/expected")
 
 (def formats

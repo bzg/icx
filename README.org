@@ -12,8 +12,15 @@ as HTML or plain text, grouped by week then by day.
 : icx busy.ics -f text > agenda.txt
 : icx busy.ics agenda.html              # html by default
 
-The input is an ICS file (=-= reads stdin); only =VEVENT= blocks are used,
-each treated as busy time. The output is the complementary free slots.
+The input is an ICS file (=-= reads stdin); each =VEVENT= block is treated
+as busy time. The output is the complementary free slots.
+
+When the file has a =VAVAILABILITY= component ([[https://www.rfc-editor.org/rfc/rfc7953][RFC 7953]], as written by
+=hop -f ics-anon -A REGEX=), its =AVAILABLE= blocks replace the working
+hours from the day of its =DTSTART= on (from the start when it has none):
+one is free only within them, on any day of the week, minus the busy
+time. Before that day the working hours still apply. The end, =BUSYTYPE=
+and =PRIORITY= of a =VAVAILABILITY= are not read.
 
 Recurring events (=RRULE=, =RDATE=, =EXDATE=, =RECURRENCE-ID=) are expanded
 from today up to the last end written in the file, and at least

@@ -115,28 +115,58 @@
 (defn- start-of-day [^LocalDate d]
   (java.util.Date/from (.toInstant (.atStartOfDay d display-zone))))
 
-(defn parse-events
-  "List of {:start :end :summary} for the VEVENTs in the ICS, from today
-   on, in the display zone.  A recurring event gives one entry per
-   occurrence, up to the last end written in the file and at least
-   ICX_HORIZON_DAYS ahead.  An event that lasts no time is not busy."
-  [text]
+(defn- occurrences
+  "List of {:start :end :summary} for the VEVENTs of the calendar, from
+   today on, in the display zone.  A recurring event gives one entry per
+   occurrence, up to the last end written in the calendar and at least
+   ICX_HORIZON_DAYS ahead.  An event that lasts no time is left out."
+  [cal]
   (let [from (start-of-day (today))
-        far  (start-of-day (.plusDays (today) (inc horizon)))]
+        far  (start-of-day (.plusDays (today) (inc horizon)))
+        ends (keep #(end-inst cal %) (ical/components cal :vevent))
+        to   (reduce (fn [^java.util.Date a ^java.util.Date b] (if (.after b a) b a))
+                     far ends)
+        ;; one second more: an event ending at `to` is in range
+        to   (java.util.Date. (+ 1000 (.getTime ^java.util.Date to)))]
     (vec
-     (for [cal   (calendars text)
-           :let  [ends (keep #(end-inst cal %) (ical/components cal :vevent))
-                  to   (reduce (fn [^java.util.Date a ^java.util.Date b] (if (.after b a) b a))
-                               far ends)
-                  ;; one second more: an event ending at `to` is in range
-                  to   (java.util.Date. (+ 1000 (.getTime ^java.util.Date to)))]
-           event (ical/components (ical/expand cal from to ical-opts) :vevent)
+     (for [event (ical/components (ical/expand cal from to ical-opts) :vevent)
            :let  [start (start-inst cal event)
                   end   (end-inst cal event)]
            :when (and start end (.before ^java.util.Date start end))]
        {:start   (local start)
         :end     (local end)
         :summary (ical/value event :summary)}))))
+
+(defn parse-events
+  "The busy time of the ICS: the occurrences of its VEVENTs."
+  [text]
+  (vec (mapcat occurrences (calendars text))))
+
+(defn parse-availability
+  "The availability the ICS declares with VAVAILABILITY components (RFC
+   7953), or nil when it has none: {:since date :windows [{:start :end}]}.
+   From the day of the earliest VAVAILABILITY DTSTART on (always, when one
+   has none), one is free only within the windows, the occurrences of the
+   AVAILABLE components.  The end, BUSYTYPE and PRIORITY of a
+   VAVAILABILITY are not read."
+  [text]
+  (let [found (for [cal (calendars text)
+                    va  (ical/components cal :vavailability)]
+                {:since   (some-> (start-inst cal va) local .toLocalDate)
+                 ;; AVAILABLE components recur as events do: read them
+                 ;; as the events of a calendar with the same time zones
+                 :windows (occurrences
+                           {:name :vcalendar
+                            :components
+                            (into (vec (ical/components cal :vtimezone))
+                                  (map #(assoc % :name :vevent))
+                                  (ical/components va :available))})})]
+    (when (seq found)
+      {:since   (if (every? :since found)
+                  (reduce (fn [^LocalDate a ^LocalDate b] (if (.isBefore b a) b a))
+                          (map :since found))
+                  LocalDate/MIN)
+       :windows (vec (mapcat :windows found))})))
 
 ;; ---------------------------------------------------------------------------
 ;; Computing free slots from busy time
@@ -150,31 +180,44 @@
       (let [nx (.plusDays cur 1)]
         (recur nx (if (< (.getValue (.getDayOfWeek nx)) 6) (inc added) added))))))
 
+(defn- merge-intervals
+  "Merge the [start end] intervals that overlap or touch."
+  [ivs]
+  (reduce (fn [acc [s e]]
+            (if (and (seq acc) (not (.isAfter ^LocalDateTime s (second (peek acc)))))
+              (conj (pop acc) [(first (peek acc))
+                               (if (.isAfter ^LocalDateTime e (second (peek acc))) e (second (peek acc)))])
+              (conj acc [s e])))
+          []
+          (sort-by first ivs)))
+
 (defn- working-blocks
-  "One [start end] working-hours block per working day within [start,end]."
-  [^LocalDate start ^LocalDate end]
-  (loop [d start, acc []]
-    (if (.isAfter d end)
-      acc
-      (recur (.plusDays d 1)
-             (if (< (.getValue (.getDayOfWeek d)) 6)
-               (conj acc [(.atTime d work-start) (.atTime d work-end)])
-               acc)))))
+  "The [start end] blocks one may be free in, for each day within
+   [start,end].  From the day the availability starts, they are its
+   windows that begin that day, whatever the day of the week; before it,
+   and without availability, the working hours of each working day."
+  [^LocalDate start ^LocalDate end {:keys [since windows]}]
+  (let [by-day (group-by #(.toLocalDate ^LocalDateTime (first %))
+                         (merge-intervals (map (juxt :start :end) windows)))]
+    (loop [d start, acc []]
+      (if (.isAfter d end)
+        acc
+        (recur (.plusDays d 1)
+               (cond
+                 (and since (not (.isBefore d ^LocalDate since)))
+                 (into acc (by-day d))
+                 (< (.getValue (.getDayOfWeek d)) 6)
+                 (conj acc [(.atTime d work-start) (.atTime d work-end)])
+                 :else acc))))))
 
 (defn- longer? [dur mins] (pos? (.compareTo dur (Duration/ofMinutes mins))))
 
 (defn- merge-busy
   "Widen busy intervals by the buffer, then merge overlaps."
   [busy]
-  (->> busy
-       (map (fn [[s e]] [(.minusMinutes ^LocalDateTime s buffer-min) (.plusMinutes ^LocalDateTime e buffer-min)]))
-       (sort-by first)
-       (reduce (fn [acc [s e]]
-                 (if (and (seq acc) (not (.isAfter ^LocalDateTime s (second (peek acc)))))
-                   (conj (pop acc) [(first (peek acc))
-                                    (if (.isAfter ^LocalDateTime e (second (peek acc))) e (second (peek acc)))])
-                   (conj acc [s e])))
-               [])))
+  (merge-intervals
+   (map (fn [[s e]] [(.minusMinutes ^LocalDateTime s buffer-min) (.plusMinutes ^LocalDateTime e buffer-min)])
+        busy)))
 
 (defn- available-slots
   "Subtract busy time from working blocks; keep gaps > min-slot."
@@ -195,18 +238,21 @@
      blocks)))
 
 (defn available
-  "Free slots {:start :end} derived from the busy events of the ICS. The
-   window runs from (today + lead-days working days) to the last known busy day."
-  [busy-events]
-  (if (empty? busy-events)
-    []
-    (let [today    (today)
-          start    (add-working-days today lead-days)
-          end-date (->> busy-events
-                        (map #(.toLocalDate ^LocalDateTime (:end %)))
-                        (reduce (fn [a b] (if (.isAfter ^LocalDate b a) b a))))]
-      (available-slots (working-blocks start end-date)
-                       (map (juxt :start :end) busy-events)))))
+  "Free slots {:start :end} derived from the busy events of the ICS and
+   from the availability it declares, if any (see parse-availability).
+   The window runs from (today + lead-days working days) to the last day
+   known, busy or available."
+  ([busy-events] (available busy-events nil))
+  ([busy-events availability]
+   (let [known (concat busy-events (:windows availability))]
+     (if (empty? known)
+       []
+       (let [start    (add-working-days (today) lead-days)
+             end-date (->> known
+                           (map #(.toLocalDate ^LocalDateTime (:end %)))
+                           (reduce (fn [a b] (if (.isAfter ^LocalDate b a) b a))))]
+         (available-slots (working-blocks start end-date availability)
+                          (map (juxt :start :end) busy-events)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Grouping: ISO week (Monday) -> day -> events (sorted)
@@ -497,10 +543,13 @@ see the README for the full list.")
      :else
      (let [text   (if (= input "-") (slurp *in*) (slurp input))
            busy   (parse-events text)
-           slots  (available busy)
+           avail  (parse-availability text)
+           slots  (available busy avail)
            title  (or title (env "ICX_TITLE" "Available Time Slots"))
            out    (if (= fmt "text") (render-text slots title) (render-html slots title))]
-       (log* (format "%d busy event(s) read -> %d free slot(s)" (count busy) (count slots)))
+       (log* (format "%d busy event(s)%s read -> %d free slot(s)" (count busy)
+                     (if avail (format ", %d availability window(s)" (count (:windows avail))) "")
+                     (count slots)))
        (if (= output "-")
          (print out)
          (do (spit output out) (log* (str "✓ Written to " output))))))))
